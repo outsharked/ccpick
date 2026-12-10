@@ -41,6 +41,11 @@ Windows (PowerShell):
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/outsharked/ccpick/releases/latest/download/ccpick-installer.ps1 | iex"
 ```
 
+To update later, run `ccpick --update`. It checks for a newer release and, if there is one, runs
+that release's installer against the directory ccpick is in, leaving your PATH and shell profile
+alone. It needs `curl`, which every supported OS ships.
+
+On macOS, sessions are listed and resumable but never shown as running.
 
 ## Use
 
@@ -52,6 +57,7 @@ ccpick sources         # show discovered sources and stores
 ccpick export          # recent sessions as JSON (see below)
 ccpick hide 877a7dd3   # take a session out of the lists (see below)
 ccpick skill install   # let Claude search your sessions (see below)
+ccpick --update        # update to the latest release
 ccpick --config-dir ~/.claude-work
 ```
 

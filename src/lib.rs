@@ -19,5 +19,6 @@ pub mod skill;
 #[cfg(test)]
 pub mod testutil;
 pub mod ui;
+pub mod update;
 #[cfg(feature = "web")]
 pub mod web;

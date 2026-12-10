@@ -49,6 +49,9 @@ Use mise tasks, not ad-hoc cargo commands (`mise tasks` lists them):
   with `--dry-run`; plain `mise dev -- skill` (status) is read-only.
 - `hide`/`unhide` (and `^D` in the TUI) write ccpick's hidden list in the user's state dir. Smoke-test
   them with `XDG_STATE_HOME` pointed at a scratch dir, never against the real list.
+- Never run `--update` from an installed ccpick: it replaces the binary. A dev build (anything
+  under a cargo `target/` dir) only checks the latest version and refuses to install, so
+  `mise dev -- --update` is a safe smoke test (it does make a request to GitHub).
 - Never leave a portal (`ccpick web`) running after a task: it's a live process that keeps scanning
   real session data and holds a listening socket open indefinitely (only Ctrl-C or being killed
   ends it — nothing else does). Smoke-test it with `mise dev -- web --no-open` and `curl` (the

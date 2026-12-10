@@ -14,6 +14,7 @@ data to search it. Each prints clean JSON or TSV on stdout, with warnings on std
 - **Plain `ccpick` or `ccpick <words>`**: that starts the interactive picker, which takes over
   the terminal, and Enter there starts a real agent session.
 - **`ccpick web`**: it starts a server that runs until killed.
+- **`ccpick --update`** unless the user asks for it.
 
 A search for a word that is also a command name (`list`, `export`, `show`, `sources`, `hide`,
 `unhide`, `skill`, `web`) has to go after `--`: `ccpick list -- web`.

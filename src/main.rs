@@ -19,6 +19,9 @@ struct Cli {
     /// Don't read or write the metadata cache
     #[arg(long, global = true)]
     no_cache: bool,
+    /// Update ccpick to the latest release, in place
+    #[arg(long, conflicts_with = "query")]
+    update: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -138,6 +141,14 @@ fn main() {
 
 fn run() -> Result<i32> {
     let cli = Cli::parse();
+    #[cfg(windows)]
+    ccpick::update::remove_old_exe();
+    if cli.update {
+        if cli.command.is_some() {
+            anyhow::bail!("--update doesn't go with a command");
+        }
+        return ccpick::update::run();
+    }
     let config_path = cli.config.clone().or_else(config::default_config_path);
     let settings = config::load_settings(config_path.as_deref(), cli.config_dirs.clone())?;
     let mut cache = match (cli.no_cache, default_cache_path()) {
@@ -460,6 +471,18 @@ mod tests {
                 dry_run: true
             })
         ));
+    }
+
+    #[test]
+    fn update_is_a_flag_not_a_query() {
+        let cli = parse(&["--update"]).unwrap();
+        assert!(cli.update);
+        assert!(cli.query.is_empty());
+        assert!(parse(&["--update", "docker"]).is_err());
+        assert!(
+            !parse(&["update"]).unwrap().update,
+            "a bare word is still a search"
+        );
     }
 
     #[test]

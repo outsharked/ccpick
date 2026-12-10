@@ -45,7 +45,8 @@ Use mise tasks, not ad-hoc cargo commands (`mise tasks` lists them):
   non-interactive shell: it takes over the terminal, and Enter `exec`s a real Claude session.
 - For smoke tests use `mise dev -- sources`, `mise dev -- list <query>` and `mise dev -- export`. All read the
   real session data; none writes anything except ccpick's own cache.
-- Never modify anything under `~/.ccs` or `~/.claude`.
+- Never modify anything under `~/.ccs` or `~/.claude`. So `skill install`/`uninstall` only ever
+  with `--dry-run`; plain `mise dev -- skill` (status) is read-only.
 - `hide`/`unhide` (and `^D` in the TUI) write ccpick's hidden list in the user's state dir. Smoke-test
   them with `XDG_STATE_HOME` pointed at a scratch dir, never against the real list.
 - Never leave a portal (`ccpick web`) running after a task: it's a live process that keeps scanning
@@ -66,11 +67,16 @@ Use mise tasks, not ad-hoc cargo commands (`mise tasks` lists them):
   sample data in tests. This keeps other agents addable without touching shared code.
   `src/providers/codex/db.rs` opens the state database read-only (see its module comment for why
   a plain read-only open isn't enough while Codex holds it open in WAL mode) — no code path may
-  write to another agent's data, Codex's or otherwise.
+  write to another agent's data, Codex's or otherwise. The one write into an agent's config dir
+  is `ccpick skill install`, on the user's explicit command: it writes only `<skills dir>/ccpick/`
+  (where `Provider::skills_dir` says), and never touches one it didn't write (`src/skill.rs`).
 - **ccpick's own state:** the hidden-session list (`src/hidden.rs`) lives in the state dir
   (`dirs::state_dir()`, else `dirs::data_local_dir()`), never the config dir (hand-edited, often in
   dotfiles repos, roams on Windows) or the cache (disposable). Every change re-reads the file and
   writes it atomically. Design: `docs/specs/2026-12-10-hidden-sessions-design.md`.
+- **The skill:** `plugin/skills/ccpick/SKILL.md` is both the Claude Code plugin's skill and what
+  `ccpick skill install` writes (embedded with `include_str!`). When a CLI command or flag
+  changes, update it to match. `claude plugin validate .` checks the plugin manifests.
 - **Platforms:** process liveness goes through `src/process.rs`; launching uses `exec` on Unix
   and spawn-and-wait on Windows (`src/launch.rs`). Don't add the `nix` crate.
 - **ratatui:** use its re-exported `ratatui::crossterm`; don't add a separate crossterm

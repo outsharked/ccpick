@@ -1,0 +1,14 @@
+{
+  "name": "ccpick",
+  "description": "ccpick's agent skill: lets Claude search your past coding-agent sessions.",
+  "owner": {
+    "name": "outsharked"
+  },
+  "plugins": [
+    {
+      "name": "ccpick",
+      "source": "./plugin",
+      "description": "Lets Claude search your past Claude Code and Codex sessions with the ccpick CLI, and hand back the command to resume one."
+    }
+  ]
+}

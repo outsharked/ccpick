@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use ccpick::cache::{Cache, default_cache_path};
-use ccpick::{catalog, config, export, format, hidden, launch, report, search, ui};
+use ccpick::{catalog, config, export, format, hidden, launch, report, search, skill, ui};
 use clap::Parser;
 use std::path::PathBuf;
 
@@ -86,6 +86,18 @@ enum Command {
         #[arg(required = true)]
         ids: Vec<String>,
     },
+    /// Install the agent skill that lets Claude search your sessions with ccpick
+    ///
+    /// Writes `skills/ccpick/SKILL.md` into every Claude config dir ccpick finds (each ccs
+    /// account, ~/.claude, $CLAUDE_CONFIG_DIR, configured dirs), once per skills dir. A skill
+    /// ccpick didn't write is never touched. With no action, shows where it's installed.
+    Skill {
+        #[arg(value_enum, default_value_t = SkillAction::Status)]
+        action: SkillAction,
+        /// Show what would change without writing anything
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Serve the session list as a local web page
     #[cfg(feature = "web")]
     Web {
@@ -99,6 +111,13 @@ enum Command {
         #[arg(long)]
         no_open: bool,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum SkillAction {
+    Status,
+    Install,
+    Uninstall,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -153,6 +172,16 @@ fn run() -> Result<i32> {
     if let Some(Command::Sources) = cli.command {
         print!("{}", report::sources_report(&catalog));
         return Ok(0);
+    }
+    if let Some(Command::Skill { action, dry_run }) = cli.command {
+        let op = match action {
+            SkillAction::Status => skill::Op::Status,
+            SkillAction::Install => skill::Op::Install,
+            SkillAction::Uninstall => skill::Op::Uninstall,
+        };
+        let (out, failed) = skill::apply(&skill::targets(&catalog), op, dry_run);
+        print!("{out}");
+        return Ok(if failed { 1 } else { 0 });
     }
     if catalog.sources.is_empty() {
         eprintln!("ccpick: no session sources found");
@@ -384,7 +413,7 @@ mod tests {
 
     #[test]
     fn double_dash_searches_for_a_command_name() {
-        for word in ["list", "export", "sources", "hide", "unhide"] {
+        for word in ["list", "export", "sources", "hide", "unhide", "skill"] {
             let cli = parse(&["--", word]).unwrap();
             assert!(cli.command.is_none(), "{word}");
             assert_eq!(cli.query, strings(&[word]));
@@ -411,6 +440,24 @@ mod tests {
             Some(Command::Export {
                 include_hidden: true,
                 ..
+            })
+        ));
+    }
+
+    #[test]
+    fn skill_defaults_to_status() {
+        assert!(matches!(
+            parse(&["skill"]).unwrap().command,
+            Some(Command::Skill {
+                action: SkillAction::Status,
+                dry_run: false
+            })
+        ));
+        assert!(matches!(
+            parse(&["skill", "install", "--dry-run"]).unwrap().command,
+            Some(Command::Skill {
+                action: SkillAction::Install,
+                dry_run: true
             })
         ));
     }

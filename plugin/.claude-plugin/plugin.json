@@ -1,0 +1,9 @@
+{
+  "name": "ccpick",
+  "description": "Lets Claude search your past Claude Code and Codex sessions with the ccpick CLI, and hand back the command to resume one.",
+  "author": {
+    "name": "outsharked"
+  },
+  "repository": "https://github.com/outsharked/ccpick",
+  "license": "MIT"
+}

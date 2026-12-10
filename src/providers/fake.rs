@@ -22,6 +22,8 @@ pub struct FakeProvider {
     pub stores: HashMap<String, PathBuf>,
     pub files: HashMap<PathBuf, (SessionMeta, Vec<Message>)>,
     pub records: HashMap<String, Vec<LaunchRecord>>,
+    /// `Provider::skills_dir` per source name; sources not in it have none.
+    pub skills: HashMap<String, PathBuf>,
 }
 
 impl Default for FakeProvider {
@@ -33,6 +35,7 @@ impl Default for FakeProvider {
             stores: HashMap::new(),
             files: HashMap::new(),
             records: HashMap::new(),
+            skills: HashMap::new(),
         }
     }
 }
@@ -165,6 +168,9 @@ impl Provider for FakeProvider {
     }
     fn store_for(&self, source: &Source) -> Option<PathBuf> {
         self.stores.get(&source.name).cloned()
+    }
+    fn skills_dir(&self, source: &Source) -> Option<PathBuf> {
+        self.skills.get(&source.name).cloned()
     }
     fn list_session_files(&self, store: &Path) -> Vec<PathBuf> {
         let mut files: Vec<PathBuf> = self

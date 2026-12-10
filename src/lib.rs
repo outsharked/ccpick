@@ -15,6 +15,7 @@ pub mod providers;
 pub mod report;
 pub mod search;
 pub mod shell;
+pub mod skill;
 #[cfg(test)]
 pub mod testutil;
 pub mod ui;

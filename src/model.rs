@@ -115,4 +115,9 @@ pub trait Provider: Send + Sync {
         probe: &crate::process::ProcessProbe,
     ) -> Vec<LaunchRecord>;
     fn launch_plan(&self, source: &Source, session: &SessionMeta) -> LaunchPlan;
+    /// Where this agent loads personal skills from for a source (one `<name>/SKILL.md` per
+    /// skill), if it has such a thing. `ccpick skill install` writes its own skill there.
+    fn skills_dir(&self, _source: &Source) -> Option<PathBuf> {
+        None
+    }
 }

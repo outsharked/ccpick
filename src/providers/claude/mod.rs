@@ -77,6 +77,9 @@ impl Provider for ClaudeProvider {
     fn id(&self) -> &'static str {
         transcript::AGENT
     }
+    fn skills_dir(&self, source: &Source) -> Option<PathBuf> {
+        Some(source.config_dir.join("skills"))
+    }
     fn discover_sources(
         &self,
         settings: &Settings,
@@ -170,6 +173,15 @@ mod tests {
             env_home: PathBuf::new(),
             launch: LaunchSpec::default(),
         }
+    }
+
+    #[test]
+    fn skills_live_in_the_config_dir() {
+        let src = ccs_account_source(PathBuf::from("/home/me/.claude"));
+        assert_eq!(
+            ClaudeProvider.skills_dir(&src),
+            Some(PathBuf::from("/home/me/.claude/skills"))
+        );
     }
 
     #[test]

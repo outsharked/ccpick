@@ -23,6 +23,8 @@ it finds one and hands off to the right launcher.
 - **Conversation preview.** Scroll the transcript beside the list before committing to it.
 - **Hide the noise.** `Ctrl-D` takes a session you don't care about out of every list. Nothing is
   deleted, and resuming it brings it back.
+- **A skill for Claude.** `ccpick skill install` teaches Claude to search your sessions for you
+  ("find where I fixed the docker cache") through ccpick's JSON export.
 - **Fast.** A warm start is under 100 ms on a few hundred transcripts; metadata is cached.
 
 ## Install
@@ -49,6 +51,7 @@ ccpick list migration  # non-interactive TSV
 ccpick sources         # show discovered sources and stores
 ccpick export          # recent sessions as JSON (see below)
 ccpick hide 877a7dd3   # take a session out of the lists (see below)
+ccpick skill install   # let Claude search your sessions (see below)
 ccpick --config-dir ~/.claude-work
 ```
 
@@ -118,6 +121,35 @@ The list is ccpick's own state, kept apart from its config so it never lands in 
 Support/ccpick/hidden.json` on macOS and `%LOCALAPPDATA%\ccpick\hidden.json` on Windows. On a
 Windows machine with WSL, each side keeps its own list.
 
+### A skill for Claude
+
+ccpick ships an [agent skill](plugin/skills/ccpick/SKILL.md) that teaches Claude Code to use
+`export`, `list` and `show` to find sessions for you: ask "where did I fix the docker cache?" or
+"what was I doing on the billing service last week?" and it searches, reads the likely sessions
+and hands back the command to resume the right one. Install it in either of two ways:
+
+```bash
+ccpick skill install   # into every Claude config dir ccpick finds
+ccpick skill           # where it's installed
+ccpick skill uninstall
+```
+
+`ccpick skill install` writes `skills/ccpick/SKILL.md` into each Claude config directory ccpick
+discovers (every ccs account, `~/.claude`, `$CLAUDE_CONFIG_DIR`, configured dirs), once per
+skills directory, so accounts that share one get one copy. Rerun it after an update to refresh
+the skill. It never touches a `skills/ccpick` it didn't write, and `--dry-run` shows what it
+would do. On a Windows machine with WSL it installs on its own side only; run it on the other
+side too.
+
+Or, as a Claude Code plugin, for one config directory at a time:
+
+```
+/plugin install ccpick --marketplace outsharked/ccpick
+```
+
+(On older Claude Code: `/plugin marketplace add outsharked/ccpick`, then `/plugin install
+ccpick@ccpick`.) Use one or the other, not both, or Claude sees the skill twice.
+
 ## Web portal
 
 ```bash
@@ -150,7 +182,8 @@ that build has no `web` subcommand.
 
 Since `web` is a subcommand, searching for the literal word "web" needs `ccpick -- web`
 (or `ccpick list -- web` for TSV) — plain `ccpick web` starts the portal instead. The same
-goes for the other command names: `list`, `export`, `show`, `sources`, `hide` and `unhide`.
+goes for the other command names: `list`, `export`, `show`, `sources`, `hide`, `unhide` and
+`skill`.
 
 Filter the list with the chips under the search box: live sessions only, and — when a
 machine has sessions in more than one environment — by Windows, WSL or Linux. `Ctrl-L` toggles

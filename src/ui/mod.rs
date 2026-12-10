@@ -15,13 +15,17 @@ use std::time::Duration;
 const DEBOUNCE: Duration = Duration::from_millis(150);
 const TICK: Duration = Duration::from_millis(50);
 
+/// Saves a hide (`true`) or unhide of one `(agent, id)` session.
+pub type SetHidden<'a> = dyn FnMut(&str, &str, bool) -> anyhow::Result<()> + 'a;
+
 /// Runs the TUI. Returns the plan to exec, or None if the user quit.
-/// `rebuild` produces a fresh catalog for Ctrl-R. It is passed in rather than built here so the
-/// UI layer stays ignorant of settings, caches and providers.
+/// `rebuild` produces a fresh catalog for Ctrl-R, and `set_hidden` records `^D`. They are passed
+/// in rather than built here so the UI layer stays ignorant of settings, caches and state files.
 pub fn run(
     catalog: Arc<Catalog>,
     query: &str,
     mut rebuild: impl FnMut() -> anyhow::Result<Catalog>,
+    set_hidden: &mut SetHidden,
 ) -> anyhow::Result<Option<LaunchPlan>> {
     let mut worker = SearchWorker::spawn(catalog.clone(), DEBOUNCE);
     let mut app = App::new(catalog, query);
@@ -33,7 +37,13 @@ pub fn run(
     // Unlike ratatui::init, it reports failure (e.g. stdout isn't a TTY)
     // instead of panicking; main() maps the error to exit code 2.
     let mut terminal = ratatui::try_init()?;
-    let result = event_loop(&mut terminal, &mut app, &mut worker, &mut rebuild);
+    let result = event_loop(
+        &mut terminal,
+        &mut app,
+        &mut worker,
+        &mut rebuild,
+        set_hidden,
+    );
     ratatui::restore();
     result
 }
@@ -43,6 +53,7 @@ fn event_loop(
     app: &mut App,
     worker: &mut SearchWorker,
     rebuild: &mut impl FnMut() -> anyhow::Result<Catalog>,
+    set_hidden: &mut SetHidden,
 ) -> anyhow::Result<Option<LaunchPlan>> {
     loop {
         while let Ok((generation, hits)) = worker.results.try_recv() {
@@ -112,6 +123,16 @@ fn event_loop(
                     None => Err("no process model for this environment".into()),
                 };
                 app.set_focus_result(session, result);
+            }
+            Action::SetHidden {
+                session,
+                agent,
+                id,
+                hide,
+            } => {
+                if let Err(err) = set_hidden(&agent, &id, hide) {
+                    app.hide_failed(session, hide, &format!("{err:#}"));
+                }
             }
             Action::Copy(text) => {
                 let result = crate::clipboard::copy(&text, &app.catalog.host);

@@ -55,6 +55,8 @@ pub struct Settings {
     pub env: HashMap<String, String>,
     pub file: ConfigFile,
     pub cli_config_dirs: Vec<PathBuf>,
+    /// The hidden-session list (`hidden::default_path()`); `None` hides nothing.
+    pub hidden_path: Option<PathBuf>,
 }
 
 impl Settings {
@@ -115,6 +117,7 @@ pub fn load_settings(
         env,
         file,
         cli_config_dirs,
+        hidden_path: crate::hidden::default_path(),
     })
 }
 

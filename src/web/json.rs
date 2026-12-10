@@ -11,6 +11,9 @@ pub fn sessions_payload(catalog: &Catalog, generation: u64, now_ms: i64) -> Valu
         .sessions
         .iter()
         .enumerate()
+        // Hiding from the page itself isn't offered yet (see the hidden-sessions spec), but what
+        // the user hid elsewhere stays out of the page too.
+        .filter(|(_, session)| !session.hidden)
         .map(|(index, session)| {
             // Every row describes the launch source (override, else default), never the source
             // a running session happens to be live under: a resume command for a session that's
@@ -85,6 +88,19 @@ mod tests {
     use crate::providers::fake::FakeProvider;
 
     const NOW: i64 = 10_000;
+
+    #[test]
+    fn hidden_sessions_are_left_out_of_the_page() {
+        let catalog = crate::catalog::fake_catalog_hiding(&["b"], 9999);
+        let payload = sessions_payload(&catalog, 0, NOW);
+        let ids: Vec<&str> = payload["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["a", "c", "d"]);
+    }
 
     #[test]
     fn a_session_carries_what_the_list_shows() {

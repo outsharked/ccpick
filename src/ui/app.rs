@@ -36,6 +36,14 @@ pub enum Action {
     Copy(String),
     /// Rebuild the catalog from disk, so sessions started or stopped since launch show up.
     Refresh,
+    /// Record on the hidden list that a session is hidden (`hide`) or not. The list already
+    /// shows the change; `App::hide_failed` puts it back if saving fails.
+    SetHidden {
+        session: usize,
+        agent: String,
+        id: String,
+        hide: bool,
+    },
     /// Focus the terminal running this session: its pid, the source it was started from, and its
     /// title, which terminals show on the tab.
     Focus {
@@ -105,6 +113,10 @@ pub struct App {
     pub focus: Focus,
     pub sort: SortMode,
     pub running_only: bool,
+    /// Showing only hidden sessions (`^T`), instead of only the ones not hidden.
+    pub show_hidden: bool,
+    /// Sessions currently hidden: the catalog's flags, plus changes made since it was built.
+    pub hidden: HashSet<usize>,
     /// Top row of the preview; None follows the anchor (end of conversation or search hit).
     pub preview_scroll: Option<usize>,
     /// Set by the renderer on every draw.
@@ -139,6 +151,8 @@ impl App {
             focus: Focus::List,
             sort: SortMode::LastActivity,
             running_only: false,
+            show_hidden: false,
+            hidden: HashSet::new(),
             preview_scroll: None,
             preview_metrics: None,
             preview_layout: None,
@@ -153,6 +167,7 @@ impl App {
             preview: None,
             cwd_missing_cache: HashMap::new(),
         };
+        app.hidden = hidden_in(&app.catalog);
         app.recompute_rows(false);
         // Surface discovery problems (e.g. an unreadable source config) until the first keypress clears them.
         app.status = app
@@ -231,6 +246,7 @@ impl App {
         let sessions = &self.catalog.sessions;
         let mut v: Vec<usize> = (0..sessions.len())
             .filter(|&i| !self.running_only || sessions[i].live.is_some())
+            .filter(|i| self.hidden.contains(i) == self.show_hidden)
             .collect();
         match self.sort {
             SortMode::LastActivity => {
@@ -251,6 +267,7 @@ impl App {
             .selected_session()
             .map(|idx| self.catalog.sessions[idx].meta.id.clone());
         self.catalog = catalog;
+        self.hidden = hidden_in(&self.catalog);
         self.source_override.clear();
         self.cwd_missing_cache.clear();
         self.text_hits.clear();
@@ -309,6 +326,50 @@ impl App {
         {
             self.selected += 1;
         }
+    }
+
+    /// `^D`: hides the selected session, or in the hidden view unhides it. Either way it leaves
+    /// the list at once, and the selection stays on the same row (now the next session).
+    fn toggle_hidden(&mut self) -> Action {
+        let Some(idx) = self.selected_session() else {
+            return Action::None;
+        };
+        let hide = !self.hidden.contains(&idx);
+        if hide {
+            self.hidden.insert(idx);
+        } else {
+            self.hidden.remove(&idx);
+        }
+        let row = self.selected;
+        self.recompute_rows(false);
+        self.selected = row.min(self.rows.len().saturating_sub(1));
+        if matches!(self.rows.get(self.selected), Some(Row::Divider)) {
+            self.selected = self.selected.saturating_sub(1);
+        }
+        self.preview_scroll = None;
+        let meta = &self.catalog.sessions[idx].meta;
+        self.status = Some(if hide {
+            format!("hidden: {} (^T shows hidden sessions)", meta.title)
+        } else {
+            format!("unhidden: {}", meta.title)
+        });
+        Action::SetHidden {
+            session: idx,
+            agent: meta.agent.clone(),
+            id: meta.id.clone(),
+            hide,
+        }
+    }
+
+    /// Saving a hide (or unhide) failed: put the session back where it was and say why.
+    pub fn hide_failed(&mut self, session: usize, hide: bool, error: &str) {
+        if hide {
+            self.hidden.remove(&session);
+        } else {
+            self.hidden.insert(session);
+        }
+        self.recompute_rows(true);
+        self.status = Some(format!("could not save the hidden list: {error}"));
     }
 
     fn move_selection(&mut self, delta: isize) {
@@ -601,6 +662,18 @@ impl App {
                 self.recompute_rows(true);
                 Action::None
             }
+            (KeyCode::Char('d'), true) => self.toggle_hidden(),
+            (KeyCode::Char('t'), true) => {
+                self.show_hidden = !self.show_hidden;
+                self.preview_scroll = None;
+                self.recompute_rows(false);
+                self.status = Some(match (self.show_hidden, self.hidden.len()) {
+                    (true, 0) => "no hidden sessions (^T to go back)".into(),
+                    (true, n) => format!("{n} hidden: ^D unhides, ^T goes back"),
+                    (false, _) => "hidden sessions are out of the list again".into(),
+                });
+                Action::None
+            }
             (KeyCode::Char('s'), true) => {
                 self.sort = match self.sort {
                     SortMode::LastActivity => SortMode::Created,
@@ -657,6 +730,12 @@ impl App {
     }
 }
 
+fn hidden_in(catalog: &Catalog) -> HashSet<usize> {
+    (0..catalog.sessions.len())
+        .filter(|&i| catalog.sessions[i].hidden)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -680,6 +759,86 @@ mod tests {
                 Row::Divider => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn hidden_sessions_start_out_of_the_list() {
+        let a = App::new(
+            Arc::new(crate::catalog::fake_catalog_hiding(&["b"], 9999)),
+            "",
+        );
+        assert_eq!(session_ids(&a), vec!["a", "c", "d"]);
+    }
+
+    #[test]
+    fn ctrl_d_hides_the_selected_session_and_keeps_the_row() {
+        let mut a = app("");
+        a.handle_key(key(KeyCode::Down));
+        let action = a.handle_key(ctrl('d'));
+        assert_eq!(
+            action,
+            Action::SetHidden {
+                session: 1,
+                agent: "fake".into(),
+                id: "b".into(),
+                hide: true
+            }
+        );
+        assert_eq!(session_ids(&a), vec!["a", "c", "d"]);
+        assert_eq!(a.selected, 1, "the next session moves up under the cursor");
+        assert!(a.status.as_deref().unwrap().contains("Kubernetes ingress"));
+    }
+
+    #[test]
+    fn hiding_the_last_row_selects_the_one_above() {
+        let mut a = app("");
+        a.handle_key(key(KeyCode::End));
+        a.handle_key(ctrl('d'));
+        assert_eq!(a.selected, 2);
+        assert_eq!(a.selected_session(), Some(2));
+    }
+
+    #[test]
+    fn ctrl_t_shows_hidden_sessions_where_ctrl_d_unhides() {
+        let mut a = App::new(
+            Arc::new(crate::catalog::fake_catalog_hiding(&["b"], 9999)),
+            "",
+        );
+        a.handle_key(ctrl('t'));
+        assert_eq!(session_ids(&a), vec!["b"]);
+        match a.handle_key(ctrl('d')) {
+            Action::SetHidden { id, hide, .. } => {
+                assert_eq!(id, "b");
+                assert!(!hide);
+            }
+            other => panic!("expected SetHidden, got {other:?}"),
+        }
+        assert!(session_ids(&a).is_empty());
+        a.handle_key(ctrl('t'));
+        assert_eq!(session_ids(&a), vec!["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn a_failed_save_puts_the_session_back() {
+        let mut a = app("");
+        a.handle_key(ctrl('d'));
+        assert_eq!(session_ids(&a), vec!["b", "c", "d"]);
+        a.hide_failed(0, true, "disk full");
+        assert_eq!(session_ids(&a), vec!["a", "b", "c", "d"]);
+        assert!(a.status.as_deref().unwrap().contains("disk full"));
+    }
+
+    #[test]
+    fn search_never_surfaces_a_hidden_session() {
+        let mut a = App::new(
+            Arc::new(crate::catalog::fake_catalog_hiding(&["b"], 9999)),
+            "",
+        );
+        a.query = "pineapple".into();
+        let all: Vec<usize> = (0..a.catalog.sessions.len()).collect();
+        let hits = search::full_text(&a.catalog, &all, "pineapple", None).unwrap();
+        a.apply_text_hits(0, hits);
+        assert!(session_ids(&a).is_empty());
     }
 
     #[test]

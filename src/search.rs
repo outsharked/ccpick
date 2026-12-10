@@ -136,10 +136,33 @@ pub fn full_text(
     Some(hits)
 }
 
+/// Which sessions a non-interactive search covers, by whether the user hid them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Visibility {
+    /// Sessions the user hasn't hidden.
+    #[default]
+    Shown,
+    /// Only hidden sessions.
+    Hidden,
+    All,
+}
+
+impl Visibility {
+    pub fn includes(self, hidden: bool) -> bool {
+        match self {
+            Visibility::Shown => !hidden,
+            Visibility::Hidden => hidden,
+            Visibility::All => true,
+        }
+    }
+}
+
 /// Session indices matching `query`, fuzzy matches first (best first), then sessions whose
 /// conversation text contains it. An empty query matches everything in catalog order.
-pub fn matching(catalog: &Catalog, query: &str) -> Vec<usize> {
-    let all: Vec<usize> = (0..catalog.sessions.len()).collect();
+pub fn matching(catalog: &Catalog, query: &str, visibility: Visibility) -> Vec<usize> {
+    let all: Vec<usize> = (0..catalog.sessions.len())
+        .filter(|&i| visibility.includes(catalog.sessions[i].hidden))
+        .collect();
     let mut order = fuzzy(catalog, &all, query);
     if !query.trim().is_empty() {
         let mut seen: std::collections::HashSet<usize> = order.iter().copied().collect();

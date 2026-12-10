@@ -1,6 +1,6 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ccpick::cache::{Cache, default_cache_path};
-use ccpick::{catalog, config, export, format, launch, report, ui};
+use ccpick::{catalog, config, export, format, hidden, launch, report, search, ui};
 use clap::Parser;
 use std::path::PathBuf;
 
@@ -31,6 +31,9 @@ enum Command {
     List {
         /// Only sessions matching this query
         query: Vec<String>,
+        /// List only hidden sessions (to find one to unhide)
+        #[arg(long)]
+        hidden: bool,
     },
     /// Print recent sessions as JSON, for an LLM to summarise
     ///
@@ -50,6 +53,9 @@ enum Command {
         /// Max chars of the end of the conversation (0 omits it)
         #[arg(long, default_value_t = 700, value_name = "N")]
         tail_chars: usize,
+        /// Include sessions you've hidden
+        #[arg(long)]
+        include_hidden: bool,
     },
     /// Print one session's full conversation, by id (or unique id prefix)
     ///
@@ -64,6 +70,21 @@ enum Command {
         /// Cap each message at N chars (0 = no cap)
         #[arg(long, default_value_t = 0, value_name = "N")]
         max_chars: usize,
+    },
+    /// Hide sessions from ccpick's lists, by id (or unique id prefix)
+    ///
+    /// Nothing is deleted: the session is only left out of the TUI, `list`, `export` and the web
+    /// portal until it's unhidden, or until it's active again (resuming it brings it back).
+    Hide {
+        /// Session ids or unique prefixes
+        #[arg(required = true)]
+        ids: Vec<String>,
+    },
+    /// Bring hidden sessions back, by id (or unique id prefix); `list --hidden` finds them
+    Unhide {
+        /// Session ids or unique prefixes
+        #[arg(required = true)]
+        ids: Vec<String>,
     },
     /// Serve the session list as a local web page
     #[cfg(feature = "web")]
@@ -141,17 +162,33 @@ fn run() -> Result<i32> {
         return Ok(1);
     }
     match &cli.command {
-        Some(Command::List { query }) => {
-            print!("{}", report::list_tsv(&catalog, &query.join(" ")));
+        Some(Command::List { query, hidden }) => {
+            let visibility = if *hidden {
+                search::Visibility::Hidden
+            } else {
+                search::Visibility::Shown
+            };
+            print!(
+                "{}",
+                report::list_tsv(&catalog, &query.join(" "), visibility)
+            );
             return Ok(0);
         }
+        Some(Command::Hide { ids }) => return set_hidden(&settings, &catalog, ids, true),
+        Some(Command::Unhide { ids }) => return set_hidden(&settings, &catalog, ids, false),
         Some(Command::Export {
             query,
             since,
             head_chars,
             tail_chars,
+            include_hidden,
         }) => {
             let opts = export::ExportOptions {
+                visibility: if *include_hidden {
+                    search::Visibility::All
+                } else {
+                    search::Visibility::Shown
+                },
                 since_ms: export::parse_since(since, format::now_ms())
                     .map_err(anyhow::Error::msg)?,
                 head_chars: *head_chars,
@@ -178,6 +215,11 @@ fn run() -> Result<i32> {
         _ => {}
     }
     let query = cli.query.join(" ");
+    let hidden_path = settings.hidden_path.clone();
+    let mut save_hidden = move |agent: &str, id: &str, hide: bool| {
+        let path = hidden_path.as_deref().context(NO_STATE_DIR)?;
+        hidden::set_hidden(path, &[(agent.into(), id.into())], hide, format::now_ms())
+    };
     let rebuild = move || {
         let catalog = catalog::build_from_settings(&settings, &mut cache);
         if catalog.is_ok()
@@ -187,10 +229,51 @@ fn run() -> Result<i32> {
         }
         catalog
     };
-    match ui::run(std::sync::Arc::new(catalog), &query, rebuild)? {
+    match ui::run(
+        std::sync::Arc::new(catalog),
+        &query,
+        rebuild,
+        &mut save_hidden,
+    )? {
         Some(plan) => launch_session(&plan),
         None => Ok(0),
     }
+}
+
+const NO_STATE_DIR: &str = "no state directory to keep the hidden list in";
+
+/// `ccpick hide` / `ccpick unhide`: resolves every id first, so one bad id changes nothing.
+fn set_hidden(
+    settings: &config::Settings,
+    catalog: &catalog::Catalog,
+    ids: &[String],
+    hide: bool,
+) -> Result<i32> {
+    let path = settings.hidden_path.as_deref().context(NO_STATE_DIR)?;
+    let mut found = Vec::new();
+    for id in ids {
+        match catalog.resolve_id(id) {
+            Ok(idx) => found.push(idx),
+            Err(err) => {
+                eprintln!("ccpick: {err}");
+                return Ok(1);
+            }
+        }
+    }
+    let keys: Vec<(String, String)> = found
+        .iter()
+        .map(|&i| {
+            let meta = &catalog.sessions[i].meta;
+            (meta.agent.clone(), meta.id.clone())
+        })
+        .collect();
+    hidden::set_hidden(path, &keys, hide, format::now_ms())?;
+    let verb = if hide { "hidden" } else { "unhidden" };
+    for &i in &found {
+        let meta = &catalog.sessions[i].meta;
+        println!("{verb}\t{}\t{}", meta.id, meta.title);
+    }
+    Ok(0)
 }
 
 #[cfg(unix)]
@@ -227,7 +310,10 @@ mod tests {
     #[test]
     fn list_takes_a_query() {
         match parse(&["list", "docker", "build"]).unwrap().command {
-            Some(Command::List { query }) => assert_eq!(query, strings(&["docker", "build"])),
+            Some(Command::List { query, hidden }) => {
+                assert_eq!(query, strings(&["docker", "build"]));
+                assert!(!hidden);
+            }
             _ => panic!("expected list"),
         }
     }
@@ -248,7 +334,9 @@ mod tests {
                 since,
                 head_chars,
                 tail_chars,
+                include_hidden,
             }) => {
+                assert!(!include_hidden);
                 assert!(query.is_empty());
                 assert_eq!(since, "14d");
                 assert_eq!(head_chars, 300);
@@ -276,6 +364,7 @@ mod tests {
                 since,
                 head_chars,
                 tail_chars,
+                ..
             }) => {
                 assert_eq!(query, strings(&["ingress"]));
                 assert_eq!(since, "2026-09-01");
@@ -295,11 +384,35 @@ mod tests {
 
     #[test]
     fn double_dash_searches_for_a_command_name() {
-        for word in ["list", "export", "sources"] {
+        for word in ["list", "export", "sources", "hide", "unhide"] {
             let cli = parse(&["--", word]).unwrap();
             assert!(cli.command.is_none(), "{word}");
             assert_eq!(cli.query, strings(&[word]));
         }
+    }
+
+    #[test]
+    fn hide_and_unhide_need_ids() {
+        assert!(parse(&["hide"]).is_err());
+        match parse(&["unhide", "ab", "cd"]).unwrap().command {
+            Some(Command::Unhide { ids }) => assert_eq!(ids, strings(&["ab", "cd"])),
+            _ => panic!("expected unhide"),
+        }
+    }
+
+    #[test]
+    fn list_and_export_take_hidden_flags() {
+        assert!(matches!(
+            parse(&["list", "--hidden"]).unwrap().command,
+            Some(Command::List { hidden: true, .. })
+        ));
+        assert!(matches!(
+            parse(&["export", "--include-hidden"]).unwrap().command,
+            Some(Command::Export {
+                include_hidden: true,
+                ..
+            })
+        ));
     }
 
     #[test]

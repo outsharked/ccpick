@@ -14,6 +14,8 @@ pub struct Session {
     pub default_source: usize,
     /// (pid, source index) when a process is currently running this session.
     pub live: Option<(i32, usize)>,
+    /// On the user's hidden list (and not active since it was hidden).
+    pub hidden: bool,
 }
 
 pub struct Store {
@@ -145,6 +147,13 @@ impl Catalog {
         }
 
         // 3. Assemble sessions.
+        let hidden = match &settings.hidden_path {
+            Some(path) => crate::hidden::Hidden::load(path).unwrap_or_else(|err| {
+                warnings.push(format!("hidden sessions shown: {err:#}"));
+                Default::default()
+            }),
+            None => Default::default(),
+        };
         let mut sessions = Vec::new();
         for (store_idx, meta) in found {
             let store = &stores[store_idx];
@@ -160,6 +169,7 @@ impl Catalog {
                 .unwrap_or(store.sources[0]);
             sessions.push(Session {
                 live: live.get(&k).copied(),
+                hidden: hidden.is_hidden(&meta.agent, &meta.id, meta.last_ts),
                 meta,
                 provider: store.provider,
                 sources: store.sources.clone(),
@@ -219,6 +229,32 @@ impl Catalog {
     pub fn running_count(&self) -> usize {
         self.sessions.iter().filter(|s| s.live.is_some()).count()
     }
+
+    pub fn hidden_count(&self) -> usize {
+        self.sessions.iter().filter(|s| s.hidden).count()
+    }
+
+    /// A session by exact id or unique id prefix, across every agent.
+    pub fn resolve_id(&self, id: &str) -> Result<usize, String> {
+        let hits: Vec<usize> = (0..self.sessions.len())
+            .filter(|&i| self.sessions[i].meta.id.starts_with(id))
+            .collect();
+        let exact = hits
+            .iter()
+            .copied()
+            .find(|&i| self.sessions[i].meta.id == id);
+        match (exact, hits.as_slice()) {
+            (Some(i), _) | (None, &[i]) => Ok(i),
+            (None, []) => Err(format!("no session with id {id:?}")),
+            (None, many) => {
+                let ids: Vec<&str> = many
+                    .iter()
+                    .map(|&i| self.sessions[i].meta.id.as_str())
+                    .collect();
+                Err(format!("id {id:?} is ambiguous: {}", ids.join(", ")))
+            }
+        }
+    }
 }
 
 /// Discovers homes and builds the catalog from settings. Shared by the CLI entry point and
@@ -238,6 +274,11 @@ pub fn build_from_settings(settings: &Settings, cache: &mut Cache) -> anyhow::Re
 
 #[cfg(test)]
 pub fn fake_catalog() -> Catalog {
+    build_fake(fake_provider())
+}
+
+#[cfg(test)]
+fn fake_provider() -> crate::providers::fake::FakeProvider {
     use crate::model::{LaunchRecord, Role};
     use crate::providers::fake::FakeProvider;
     let mut p = FakeProvider::default();
@@ -272,7 +313,7 @@ pub fn fake_catalog() -> Catalog {
             alive: true,
         }],
     );
-    build_fake(p)
+    p
 }
 
 #[cfg(test)]
@@ -285,10 +326,37 @@ pub fn build_fake_on(
     p: crate::providers::fake::FakeProvider,
     host: crate::env::HostContext,
 ) -> Catalog {
-    let settings = Settings {
-        host,
-        ..Default::default()
-    };
+    build_fake_with(
+        p,
+        Settings {
+            host,
+            ..Default::default()
+        },
+    )
+}
+
+/// `fake_catalog()` with sessions `hidden` (ids) on a hidden list in a tempdir, hidden as of
+/// `hidden_at`.
+#[cfg(test)]
+pub fn fake_catalog_hiding(hidden: &[&str], hidden_at: i64) -> Catalog {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hidden.json");
+    let keys: Vec<(String, String)> = hidden
+        .iter()
+        .map(|id| ("fake".to_string(), id.to_string()))
+        .collect();
+    crate::hidden::set_hidden(&path, &keys, true, hidden_at).unwrap();
+    build_fake_with(
+        fake_provider(),
+        Settings {
+            hidden_path: Some(path),
+            ..Default::default()
+        },
+    )
+}
+
+#[cfg(test)]
+pub fn build_fake_with(p: crate::providers::fake::FakeProvider, settings: Settings) -> Catalog {
     let homes = [crate::homes::Home::native(&settings.host, "/fake".into())];
     Catalog::build(
         vec![Box::new(p)],
@@ -345,6 +413,44 @@ mod tests {
 
     fn ids(c: &Catalog) -> Vec<&str> {
         c.sessions.iter().map(|s| s.meta.id.as_str()).collect()
+    }
+
+    #[test]
+    fn hidden_sessions_are_flagged_until_active_again() {
+        // a and b were last active at 3000 and 2000.
+        let c = fake_catalog_hiding(&["a", "b"], 2500);
+        let hidden: Vec<&str> = c
+            .sessions
+            .iter()
+            .filter(|s| s.hidden)
+            .map(|s| s.meta.id.as_str())
+            .collect();
+        assert_eq!(hidden, vec!["b"], "a was active after it was hidden");
+        assert_eq!(c.hidden_count(), 1);
+        assert_eq!(c.sessions.len(), 4, "hidden sessions stay in the catalog");
+    }
+
+    #[test]
+    fn an_unreadable_hidden_list_is_a_warning_not_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hidden.json");
+        std::fs::write(&path, "{").unwrap();
+        let c = build_fake_with(
+            fake_provider(),
+            Settings {
+                hidden_path: Some(path),
+                ..Default::default()
+            },
+        );
+        assert_eq!(c.hidden_count(), 0);
+        assert!(c.warnings.iter().any(|w| w.contains("hidden")));
+    }
+
+    #[test]
+    fn ids_resolve_by_unique_prefix() {
+        let c = fake_catalog();
+        assert_eq!(c.sessions[c.resolve_id("b").unwrap()].meta.id, "b");
+        assert!(c.resolve_id("zz").unwrap_err().contains("no session"));
     }
 
     #[test]

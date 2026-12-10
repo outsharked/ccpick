@@ -52,8 +52,8 @@ pub fn sources_report(catalog: &Catalog) -> String {
 }
 
 /// last activity, source, running pid or "-", id, cwd, title.
-pub fn list_tsv(catalog: &Catalog, query: &str) -> String {
-    let order = search::matching(catalog, query);
+pub fn list_tsv(catalog: &Catalog, query: &str, visibility: search::Visibility) -> String {
+    let order = search::matching(catalog, query, visibility);
     let mut out = String::new();
     for i in order {
         let s = &catalog.sessions[i];
@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn list_includes_fuzzy_then_text_hits() {
         let c = fake_catalog();
-        let all = list_tsv(&c, "");
+        let all = list_tsv(&c, "", Default::default());
         assert_eq!(all.lines().count(), 4);
         let row: Vec<&str> = all.lines().nth(2).unwrap().split('\t').collect();
         assert_eq!(
@@ -132,8 +132,25 @@ mod tests {
             ]
         );
 
-        let text = list_tsv(&c, "pineapple");
+        let text = list_tsv(&c, "pineapple", Default::default());
         assert_eq!(text.lines().count(), 1);
         assert!(text.contains("\tb\t"));
+    }
+
+    #[test]
+    fn list_leaves_hidden_sessions_out_unless_asked() {
+        use crate::search::Visibility;
+        let c = crate::catalog::fake_catalog_hiding(&["b"], 9999);
+        let ids = |v| -> Vec<String> {
+            list_tsv(&c, "", v)
+                .lines()
+                .map(|l| l.split('\t').nth(3).unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(ids(Visibility::Shown), vec!["a", "c", "d"]);
+        assert_eq!(ids(Visibility::Hidden), vec!["b"]);
+        assert_eq!(ids(Visibility::All).len(), 4);
+        // Not even a full-text hit brings it back.
+        assert!(list_tsv(&c, "pineapple", Visibility::Shown).is_empty());
     }
 }

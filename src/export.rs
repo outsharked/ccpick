@@ -15,6 +15,8 @@ pub struct ExportOptions {
     pub head_chars: usize,
     /// Cap on `tail`, in chars. 0 omits the field.
     pub tail_chars: usize,
+    /// Whether hidden sessions are left out (the default), included, or the only ones.
+    pub visibility: search::Visibility,
 }
 
 #[derive(Debug, Serialize)]
@@ -134,7 +136,7 @@ fn iso(ts_ms: Option<i64>) -> Option<String> {
 
 /// A JSON array, one session per line, most recently active first.
 pub fn export_json(catalog: &Catalog, query: &str, opts: ExportOptions) -> String {
-    let mut order: Vec<usize> = search::matching(catalog, query)
+    let mut order: Vec<usize> = search::matching(catalog, query, opts.visibility)
         .into_iter()
         .filter(|&i| {
             catalog.sessions[i]
@@ -193,24 +195,7 @@ pub fn show_session(
     json: bool,
     max_chars: usize,
 ) -> Result<String, String> {
-    let hits: Vec<usize> = (0..catalog.sessions.len())
-        .filter(|&i| catalog.sessions[i].meta.id.starts_with(id))
-        .collect();
-    let exact = hits
-        .iter()
-        .copied()
-        .find(|&i| catalog.sessions[i].meta.id == id);
-    let i = match (exact, hits.as_slice()) {
-        (Some(i), _) | (None, &[i]) => i,
-        (None, []) => return Err(format!("no session with id {id:?}")),
-        (None, many) => {
-            let ids: Vec<&str> = many
-                .iter()
-                .map(|&i| catalog.sessions[i].meta.id.as_str())
-                .collect();
-            return Err(format!("id {id:?} is ambiguous: {}", ids.join(", ")));
-        }
-    };
+    let i = catalog.resolve_id(id)?;
     let s = &catalog.sessions[i];
     let source = &catalog.sources[s.default_source];
     let project = s
@@ -286,6 +271,7 @@ mod tests {
 
     fn opts(since_ms: i64, head_chars: usize, tail_chars: usize) -> ExportOptions {
         ExportOptions {
+            visibility: Default::default(),
             since_ms,
             head_chars,
             tail_chars,
@@ -393,6 +379,29 @@ mod tests {
         assert_eq!(recs[0]["truncated"], false);
         assert_eq!(recs[0]["source"], "one");
         assert!(recs[0]["resume_command"].as_str().unwrap().contains("a"));
+    }
+
+    #[test]
+    fn export_leaves_hidden_sessions_out_unless_included() {
+        let c = crate::catalog::fake_catalog_hiding(&["a"], 9999);
+        let ids = |visibility| -> Vec<String> {
+            let o = ExportOptions {
+                visibility,
+                ..opts(0, 0, 0)
+            };
+            parse(&export_json(&c, "", o))
+                .iter()
+                .map(|r| r["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(ids(search::Visibility::Shown), ["b", "c", "d"]);
+        assert_eq!(ids(search::Visibility::All), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn show_still_finds_a_hidden_session_by_id() {
+        let c = crate::catalog::fake_catalog_hiding(&["a"], 9999);
+        assert!(show_session(&c, "a", false, 0).is_ok());
     }
 
     #[test]

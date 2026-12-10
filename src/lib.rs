@@ -6,6 +6,7 @@ pub mod env;
 pub mod export;
 pub mod focus;
 pub mod format;
+pub mod hidden;
 pub mod homes;
 pub mod launch;
 pub mod model;

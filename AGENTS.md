@@ -46,6 +46,8 @@ Use mise tasks, not ad-hoc cargo commands (`mise tasks` lists them):
 - For smoke tests use `mise dev -- sources`, `mise dev -- list <query>` and `mise dev -- export`. All read the
   real session data; none writes anything except ccpick's own cache.
 - Never modify anything under `~/.ccs` or `~/.claude`.
+- `hide`/`unhide` (and `^D` in the TUI) write ccpick's hidden list in the user's state dir. Smoke-test
+  them with `XDG_STATE_HOME` pointed at a scratch dir, never against the real list.
 - Never leave a portal (`ccpick web`) running after a task: it's a live process that keeps scanning
   real session data and holds a listening socket open indefinitely (only Ctrl-C or being killed
   ends it — nothing else does). Smoke-test it with `mise dev -- web --no-open` and `curl` (the
@@ -65,6 +67,10 @@ Use mise tasks, not ad-hoc cargo commands (`mise tasks` lists them):
   `src/providers/codex/db.rs` opens the state database read-only (see its module comment for why
   a plain read-only open isn't enough while Codex holds it open in WAL mode) — no code path may
   write to another agent's data, Codex's or otherwise.
+- **ccpick's own state:** the hidden-session list (`src/hidden.rs`) lives in the state dir
+  (`dirs::state_dir()`, else `dirs::data_local_dir()`), never the config dir (hand-edited, often in
+  dotfiles repos, roams on Windows) or the cache (disposable). Every change re-reads the file and
+  writes it atomically. Design: `docs/specs/2026-12-10-hidden-sessions-design.md`.
 - **Platforms:** process liveness goes through `src/process.rs`; launching uses `exec` on Unix
   and spawn-and-wait on Windows (`src/launch.rs`). Don't add the `nix` crate.
 - **ratatui:** use its re-exported `ratatui::crossterm`; don't add a separate crossterm

@@ -21,6 +21,8 @@ it finds one and hands off to the right launcher.
   detected both ways. Where ccpick can't launch across the boundary it hands you the command to
   paste (`c` copies it).
 - **Conversation preview.** Scroll the transcript beside the list before committing to it.
+- **Hide the noise.** `Ctrl-D` takes a session you don't care about out of every list. Nothing is
+  deleted, and resuming it brings it back.
 - **Fast.** A warm start is under 100 ms on a few hundred transcripts; metadata is cached.
 
 ## Install
@@ -37,7 +39,6 @@ Windows (PowerShell):
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/outsharked/ccpick/releases/latest/download/ccpick-installer.ps1 | iex"
 ```
 
-On macOS, sessions are listed and resumable but never shown as running.
 
 ## Use
 
@@ -47,6 +48,7 @@ ccpick docker cache    # start with a query
 ccpick list migration  # non-interactive TSV
 ccpick sources         # show discovered sources and stores
 ccpick export          # recent sessions as JSON (see below)
+ccpick hide 877a7dd3   # take a session out of the lists (see below)
 ccpick --config-dir ~/.claude-work
 ```
 
@@ -92,11 +94,29 @@ conversation text appear below a divider shortly after.
 | `Ctrl-R` | Refresh: rescan for sessions started or stopped since you opened it |
 | `Ctrl-L` | Live sessions only |
 | `Ctrl-S` | Sort by last activity / created |
+| `Ctrl-D` | Hide the session (or, among hidden sessions, unhide it) |
+| `Ctrl-T` | Show hidden sessions instead / go back |
 | `→` / `←` | Focus the conversation preview / the session list (`Tab` toggles) |
 | `↑` / `↓` | Move selection (list) or scroll one line (preview) |
 | `PgUp` / `PgDn` | Move 10 sessions (list) or scroll a page (preview) |
 | `Home` / `End` | First/last session (list) or top/bottom of the conversation (preview) |
 | `Esc` | Clear the search; with nothing to clear, quit after a confirmation (`Ctrl-C` quits outright) |
+
+### Hiding sessions
+
+Sessions you're sure you don't care about (an abandoned experiment, a one-line question) can be
+hidden: `Ctrl-D` in the TUI, or `ccpick hide <id>…` with ids or unique prefixes. A hidden session
+is left out of the TUI, `list`, `export` and the web portal. Nothing is deleted, and resuming a
+hidden session brings it back by itself.
+
+`Ctrl-T` switches the TUI to the hidden sessions, where `Ctrl-D` unhides one. From the command
+line, `ccpick list --hidden` lists them, `ccpick unhide <id>…` brings them back, and
+`ccpick export --include-hidden` includes them. `show` shows a hidden session asked for by id.
+
+The list is ccpick's own state, kept apart from its config so it never lands in a dotfiles repo:
+`~/.local/state/ccpick/hidden.json` on Linux (`$XDG_STATE_HOME`), `~/Library/Application
+Support/ccpick/hidden.json` on macOS and `%LOCALAPPDATA%\ccpick\hidden.json` on Windows. On a
+Windows machine with WSL, each side keeps its own list.
 
 ## Web portal
 
@@ -121,14 +141,16 @@ already offers.
 It's loopback-only: the server binds `127.0.0.1`, refuses any request whose `Host` or
 `Origin` isn't itself, and mints a fresh token per run that's baked into the URL it
 opens and required on every request after that. There's no flag to bind it anywhere
-else, no accounts, and nothing persisted beyond ccpick's own metadata cache.
+else, no accounts, and nothing persisted beyond ccpick's own metadata cache. Sessions you've
+[hidden](#hiding-sessions) are left out of the page; hiding from the page itself isn't offered
+yet.
 
 `cargo build --no-default-features` builds the TUI with no HTTP dependency at all, and
 that build has no `web` subcommand.
 
 Since `web` is a subcommand, searching for the literal word "web" needs `ccpick -- web`
 (or `ccpick list -- web` for TSV) — plain `ccpick web` starts the portal instead. The same
-goes for the other command names: `list`, `export` and `sources`.
+goes for the other command names: `list`, `export`, `show`, `sources`, `hide` and `unhide`.
 
 Filter the list with the chips under the search box: live sessions only, and — when a
 machine has sessions in more than one environment — by Windows, WSL or Linux. `Ctrl-L` toggles

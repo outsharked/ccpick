@@ -198,7 +198,9 @@ pub fn route(req: &Req, portal: &Portal) -> Res {
         ),
         ("GET", "/api/search") => {
             let query = query_param(req.query, "q").unwrap_or_default();
-            let all: Vec<usize> = (0..catalog.sessions.len()).collect();
+            let all: Vec<usize> = (0..catalog.sessions.len())
+                .filter(|&i| !catalog.sessions[i].hidden)
+                .collect();
             // Ranked by position (fuzzy/full_text work in terms of indices into `catalog.sessions`
             // for the scan itself), but handed to the client as ids: the same
             // `Reverse(last_ts)`-sorted, periodically republished list that `/api/focus`,
@@ -739,6 +741,20 @@ mod tests {
         let id = hits[0]["id"].as_str().unwrap();
         let session = catalog.sessions.iter().find(|s| s.meta.id == id).unwrap();
         assert_eq!(session.meta.title, "Kubernetes ingress");
+    }
+
+    #[test]
+    fn search_leaves_hidden_sessions_out() {
+        let portal = Portal::new(
+            crate::catalog::fake_catalog_hiding(&["b"], 9999),
+            "secret".into(),
+        );
+        let res = route(&get("/api/search", "q=PINEAPPLE"), &portal);
+        let value: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
+        assert!(value["hits"].as_array().unwrap().is_empty());
+        let res = route(&get("/api/search", "q=ingress"), &portal);
+        let value: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
+        assert!(value["matches"].as_array().unwrap().is_empty());
     }
 
     #[test]

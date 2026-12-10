@@ -11,8 +11,7 @@ use ratatui::widgets::{
     ScrollbarOrientation, ScrollbarState, Wrap,
 };
 
-const LIST_HELP: &str =
-    " ↵ resume  → preview  ^A source  ^L live only  ^S sort  ^R refresh  esc quit";
+const LIST_HELP: &str = " ↵ resume  → preview  ^A source  ^L live only  ^S sort  ^D hide  ^T hidden  ^R refresh  esc quit";
 const PREVIEW_HELP: &str = " ← sessions  ↑↓ line  PgUp/PgDn page  Home/End  ↵ resume  esc quit";
 
 pub fn highlight_spans(text: &str, query: &str, base: Style) -> Vec<Span<'static>> {
@@ -43,12 +42,22 @@ pub fn highlight_spans(text: &str, query: &str, base: Style) -> Vec<Span<'static
 
 pub fn draw(frame: &mut Frame, app: &mut App, now_ms: i64) {
     let catalog = app.catalog.clone();
-    let title = format!(
-        " ccpick ─ {} sessions ─ {} sources ─ {} running ",
-        catalog.sessions.len(),
-        catalog.sources.len(),
-        catalog.running_count()
-    );
+    let hidden = app.hidden.len();
+    let title = if app.show_hidden {
+        format!(" ccpick ─ {hidden} hidden sessions (^T to go back) ")
+    } else {
+        let hidden = if hidden > 0 {
+            format!(" ─ {hidden} hidden")
+        } else {
+            String::new()
+        };
+        format!(
+            " ccpick ─ {} sessions ─ {} sources ─ {} running{hidden} ",
+            catalog.sessions.len() - app.hidden.len(),
+            catalog.sources.len(),
+            catalog.running_count()
+        )
+    };
     let outer = Block::default().borders(Borders::ALL).title(title);
     let inner = outer.inner(frame.area());
     frame.render_widget(outer, frame.area());
